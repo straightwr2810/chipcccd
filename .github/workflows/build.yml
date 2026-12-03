@@ -1,1 +1,447 @@
+# NFC Data - tạo APK Android từ GitHub Actions
+# Cách dùng: đặt file này tại .github/workflows/build.yml trong repo GitHub,
+# push lên -> tab Actions -> tải artifact "NfcData-apk".
+# Toàn bộ mã nguồn app nằm trong file này, không cần file nào khác.
+name: Build NFC Data APK
 
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Tao ma nguon app
+        run: |
+          mkdir -p .
+          cat > settings.gradle <<'__EOF__'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "NfcData"
+          include ":app"
+          __EOF__
+          mkdir -p .
+          cat > build.gradle <<'__EOF__'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+          }
+          __EOF__
+          mkdir -p .
+          cat > gradle.properties <<'__EOF__'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          kotlin.code.style=official
+          __EOF__
+          mkdir -p app
+          cat > app/build.gradle <<'__EOF__'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'com.example.nfcdata'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.example.nfcdata"
+                  minSdk 21
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = '17' }
+          }
+          __EOF__
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'__EOF__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.NFC" />
+              <uses-feature android:name="android.hardware.nfc" android:required="true" />
+              <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
+
+              <application
+                  android:label="@string/app_name"
+                  android:theme="@android:style/Theme.Material.Light.DarkActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTop">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.nfc.action.NDEF_DISCOVERED" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:mimeType="text/plain" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".HceService"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_NFC_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.nfc.cardemulation.host_apdu_service"
+                          android:resource="@xml/apduservice" />
+                  </service>
+              </application>
+          </manifest>
+          __EOF__
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/strings.xml <<'__EOF__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">NFC Data</string>
+          </resources>
+          __EOF__
+          mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/apduservice.xml <<'__EOF__'
+          <?xml version="1.0" encoding="utf-8"?>
+          <host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:description="@string/app_name"
+              android:requireDeviceUnlock="false">
+              <aid-group android:description="@string/app_name" android:category="other">
+                  <aid-filter android:name="D2760000850101" />
+              </aid-group>
+          </host-apdu-service>
+          __EOF__
+          mkdir -p app/src/main/java/com/example/nfcdata
+          cat > app/src/main/java/com/example/nfcdata/HceService.kt <<'__EOF__'
+          package com.example.nfcdata
+
+          import android.nfc.cardemulation.HostApduService
+          import android.os.Bundle
+          import android.util.Base64
+
+          // Giả lập thẻ NFC Forum Type 4 (NDEF) -> điện thoại/thiết bị khác chạm vào là đọc được
+          class HceService : HostApduService() {
+
+              private var appSelected = false
+              private var selected = 0 // 0: chưa chọn, 1: CC, 2: NDEF
+
+              private fun b(vararg i: Int) = ByteArray(i.size) { i[it].toByte() }
+
+              private val aid = b(0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01)
+              private val ok = b(0x90, 0x00)
+              private val notFound = b(0x6A, 0x82)
+              private val wrongOffset = b(0x6B, 0x00)
+              private val insNotSupported = b(0x6D, 0x00)
+              private val cc = b(0x00, 0x0F, 0x20, 0x00, 0x3B, 0x00, 0x34, 0x04, 0x06, 0xE1, 0x04, 0x7F, 0xFF, 0x00, 0xFF)
+
+              private fun ndefFile(): ByteArray {
+                  val s = getSharedPreferences("nfc", MODE_PRIVATE).getString("ndef", null) ?: return b(0, 0)
+                  val msg = Base64.decode(s, Base64.NO_WRAP)
+                  return b(msg.size shr 8, msg.size and 0xFF) + msg
+              }
+
+              override fun processCommandApdu(c: ByteArray, extras: Bundle?): ByteArray {
+                  if (c.size < 4) return insNotSupported
+                  if (!getSharedPreferences("nfc", MODE_PRIVATE).getBoolean("on", false)) return notFound
+                  val ins = c[1].toInt() and 0xFF
+                  val p1 = c[2].toInt() and 0xFF
+                  val p2 = c[3].toInt() and 0xFF
+
+                  when (ins) {
+                      0xA4 -> {
+                          val lc = if (c.size > 4) c[4].toInt() and 0xFF else 0
+                          val data = if (c.size >= 5 + lc) c.copyOfRange(5, 5 + lc) else ByteArray(0)
+                          if (p1 == 0x04) {
+                              return if (data.contentEquals(aid)) { appSelected = true; selected = 0; ok } else notFound
+                          }
+                          if (p1 == 0x00 && appSelected && data.size == 2) {
+                              val id = ((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)
+                              selected = when (id) { 0xE103 -> 1; 0xE104 -> 2; else -> 0 }
+                              return if (selected != 0) ok else notFound
+                          }
+                          return notFound
+                      }
+                      0xB0 -> {
+                          if (!appSelected || selected == 0) return notFound
+                          val file = if (selected == 1) cc else ndefFile()
+                          val off = (p1 shl 8) or p2
+                          var le = if (c.size > 4) c[4].toInt() and 0xFF else 0
+                          if (le == 0) le = 256
+                          if (off > file.size) return wrongOffset
+                          val end = minOf(file.size, off + le)
+                          return file.copyOfRange(off, end) + ok
+                      }
+                  }
+                  return insNotSupported
+              }
+
+              override fun onDeactivated(reason: Int) {
+                  appSelected = false
+                  selected = 0
+              }
+          }
+          __EOF__
+          mkdir -p app/src/main/java/com/example/nfcdata
+          cat > app/src/main/java/com/example/nfcdata/MainActivity.kt <<'__EOF__'
+          package com.example.nfcdata
+
+          import android.app.Activity
+          import android.app.PendingIntent
+          import android.content.Intent
+          import android.nfc.NdefMessage
+          import android.nfc.NdefRecord
+          import android.nfc.NfcAdapter
+          import android.nfc.Tag
+          import android.nfc.tech.Ndef
+          import android.nfc.tech.NdefFormatable
+          import android.os.Build
+          import android.os.Bundle
+          import android.util.Base64
+          import android.view.Gravity
+          import android.view.WindowManager
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.RadioButton
+          import android.widget.RadioGroup
+          import android.widget.ScrollView
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+
+              private var nfc: NfcAdapter? = null
+              private lateinit var input: EditText
+              private lateinit var types: RadioGroup
+              private lateinit var status: TextView
+              private lateinit var output: TextView
+              private var writeMode = false
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  nfc = NfcAdapter.getDefaultAdapter(this)
+                  buildUi()
+                  val a = nfc
+                  when {
+                      a == null -> setStatus("Thiết bị này không có NFC")
+                      !a.isEnabled -> setStatus("Hãy bật NFC trong Cài đặt")
+                      else -> setStatus("Sẵn sàng. Chọn một chức năng bên dưới.")
+                  }
+                  handleIntent(intent)
+              }
+
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+              private fun btn(t: String, f: () -> Unit) = Button(this).apply {
+                  text = t
+                  isAllCaps = false
+                  setOnClickListener { f() }
+              }
+
+              private fun buildUi() {
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(16), dp(16), dp(16), dp(16))
+                  }
+                  root.addView(TextView(this).apply { text = "NFC Data"; textSize = 24f })
+
+                  input = EditText(this).apply {
+                      hint = "Nhập dữ liệu (văn bản, link hoặc số điện thoại)"
+                      minLines = 3
+                      gravity = Gravity.TOP
+                  }
+                  root.addView(input)
+
+                  types = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+                  listOf("Văn bản", "URL", "Số ĐT").forEachIndexed { i, t ->
+                      types.addView(RadioButton(this).apply { text = t; id = i + 1 })
+                  }
+                  types.check(1)
+                  root.addView(types)
+
+                  root.addView(btn("📡 Phát dữ liệu qua NFC (điện thoại này làm thẻ)") { startEmu() })
+                  root.addView(btn("⏹ Dừng phát") { stopEmu() })
+                  root.addView(btn("✍️ Ghi vào thẻ NFC (rồi chạm thẻ)") { startWrite() })
+                  root.addView(btn("📖 Đọc thẻ NFC / điện thoại đang phát") { startRead() })
+
+                  status = TextView(this).apply { textSize = 15f; setPadding(0, dp(12), 0, dp(8)) }
+                  output = TextView(this).apply { textSize = 17f; setTextIsSelectable(true) }
+                  root.addView(status)
+                  root.addView(output)
+
+                  setContentView(ScrollView(this).apply { addView(root) })
+              }
+
+              private fun setStatus(s: String) { status.text = s }
+
+              private fun buildMessage(): NdefMessage? {
+                  val s = input.text.toString().trim()
+                  if (s.isEmpty()) { setStatus("⚠️ Bạn chưa nhập dữ liệu"); return null }
+                  val rec = when (types.checkedRadioButtonId) {
+                      2 -> NdefRecord.createUri(if (s.contains("://")) s else "https://$s")
+                      3 -> NdefRecord.createUri("tel:" + s.replace(" ", ""))
+                      else -> NdefRecord.createTextRecord("vi", s)
+                  }
+                  return NdefMessage(arrayOf(rec))
+              }
+
+              // ---- Điện thoại làm thẻ (HCE) ----
+              private fun startEmu() {
+                  val m = buildMessage() ?: return
+                  if (!packageManager.hasSystemFeature("android.hardware.nfc.hce")) {
+                      setStatus("⚠️ Máy này không hỗ trợ giả lập thẻ (HCE). Dùng chức năng ghi thẻ NFC."); return
+                  }
+                  getSharedPreferences("nfc", MODE_PRIVATE).edit()
+                      .putString("ndef", Base64.encodeToString(m.toByteArray(), Base64.NO_WRAP))
+                      .putBoolean("on", true).apply()
+                  writeMode = false
+                  setStatus("📡 Đang phát. Mở khóa màn hình, giữ màn hình sáng và chạm mặt lưng điện thoại vào thiết bị cần đọc.")
+              }
+
+              private fun stopEmu() {
+                  getSharedPreferences("nfc", MODE_PRIVATE).edit().putBoolean("on", false).apply()
+                  setStatus("Đã dừng phát.")
+              }
+
+              // ---- Ghi / Đọc thẻ ----
+              private fun startWrite() {
+                  if (buildMessage() == null) return
+                  writeMode = true
+                  setStatus("✍️ Chạm thẻ NFC vào mặt lưng điện thoại để ghi...")
+              }
+
+              private fun startRead() {
+                  writeMode = false
+                  setStatus("📖 Chạm thẻ NFC (hoặc điện thoại đang phát) vào mặt lưng để đọc...")
+              }
+
+              private fun getTag(i: Intent): Tag? =
+                  if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(NfcAdapter.EXTRA_TAG, Tag::class.java)
+                  else @Suppress("DEPRECATION") i.getParcelableExtra(NfcAdapter.EXTRA_TAG)
+
+              private fun handleIntent(i: Intent?) {
+                  i ?: return
+                  val a = i.action
+                  if (a != NfcAdapter.ACTION_TAG_DISCOVERED && a != NfcAdapter.ACTION_TECH_DISCOVERED &&
+                      a != NfcAdapter.ACTION_NDEF_DISCOVERED) return
+                  val tag = getTag(i) ?: return
+                  if (writeMode) writeTag(tag) else readTag(tag)
+              }
+
+              private fun writeTag(tag: Tag) {
+                  val msg = buildMessage() ?: return
+                  try {
+                      val ndef = Ndef.get(tag)
+                      if (ndef != null) {
+                          ndef.connect()
+                          if (!ndef.isWritable) throw Exception("Thẻ chỉ đọc")
+                          if (ndef.maxSize < msg.toByteArray().size) throw Exception("Dữ liệu quá lớn cho thẻ này (${ndef.maxSize} byte)")
+                          ndef.writeNdefMessage(msg)
+                          ndef.close()
+                      } else {
+                          val f = NdefFormatable.get(tag) ?: throw Exception("Thẻ không hỗ trợ NDEF")
+                          f.connect()
+                          f.format(msg)
+                          f.close()
+                      }
+                      writeMode = false
+                      setStatus("✅ Đã ghi thẻ thành công. Chạm lại ở chế độ đọc để kiểm tra.")
+                  } catch (e: Exception) {
+                      setStatus("❌ Ghi thất bại: ${e.message}. Giữ thẻ sát máy rồi thử lại.")
+                  }
+              }
+
+              private fun readTag(tag: Tag) {
+                  val id = tag.id.joinToString(":") { "%02X".format(it) }
+                  try {
+                      val ndef = Ndef.get(tag)
+                      if (ndef == null) {
+                          setStatus("Thẻ $id không có dữ liệu NDEF")
+                          output.text = tag.techList.joinToString("\n")
+                          return
+                      }
+                      ndef.connect()
+                      val m = ndef.ndefMessage
+                      ndef.close()
+                      if (m == null || m.records.isEmpty()) {
+                          setStatus("Thẻ $id trống"); output.text = ""
+                      } else {
+                          setStatus("✅ Đã đọc thẻ $id")
+                          output.text = describe(m)
+                      }
+                  } catch (e: Exception) {
+                      setStatus("❌ Đọc thất bại: ${e.message}")
+                  }
+              }
+
+              private fun text(p: ByteArray): String {
+                  if (p.isEmpty()) return ""
+                  val enc = if ((p[0].toInt() and 0x80) == 0) Charsets.UTF_8 else Charsets.UTF_16
+                  val l = p[0].toInt() and 0x3F
+                  return String(p, l + 1, p.size - l - 1, enc)
+              }
+
+              private fun describe(m: NdefMessage): String = m.records.joinToString("\n\n") { r ->
+                  val uri = r.toUri()
+                  when {
+                      r.tnf == NdefRecord.TNF_WELL_KNOWN && r.type.contentEquals(NdefRecord.RTD_TEXT) -> "📝 " + text(r.payload)
+                      uri != null -> "🔗 $uri"
+                      else -> "📦 " + String(r.payload, Charsets.UTF_8)
+                  }
+              }
+
+              override fun onNewIntent(intent: Intent) {
+                  super.onNewIntent(intent)
+                  setIntent(intent)
+                  handleIntent(intent)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  val a = nfc ?: return
+                  if (!a.isEnabled) return
+                  val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                  val pi = PendingIntent.getActivity(
+                      this, 0,
+                      Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags
+                  )
+                  a.enableForegroundDispatch(this, pi, null, null)
+              }
+
+              override fun onPause() {
+                  super.onPause()
+                  try { nfc?.disableForegroundDispatch(this) } catch (_: Exception) {}
+              }
+          }
+          __EOF__
+          echo "Đã tạo xong mã nguồn"
+
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NfcData-apk
+          path: app/build/outputs/apk/debug/*.apk
