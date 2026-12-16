@@ -436,8 +436,9 @@ jobs:
         id: apk
         continue-on-error: true
         run: |
+          set -ex
           npm init -y
-          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/background-geolocation
+          npm i --legacy-peer-deps --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/background-geolocation@1
           npx cap init "XeOm Route" com.xeom.route --web-dir site
           npx cap add android
           M=android/app/src/main/AndroidManifest.xml
@@ -446,7 +447,7 @@ jobs:
           npx cap sync android
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Publish APK (GitHub Releases)
         if: steps.apk.outcome == 'success'
