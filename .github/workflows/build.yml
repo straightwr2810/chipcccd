@@ -1,447 +1,471 @@
-# NFC Data - tạo APK Android từ GitHub Actions
-# Cách dùng: đặt file này tại .github/workflows/build.yml trong repo GitHub,
-# push lên -> tab Actions -> tải artifact "NfcData-apk".
-# Toàn bộ mã nguồn app nằm trong file này, không cần file nào khác.
-name: Build NFC Data APK
+name: Build XeOm Route App
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Tạo mã nguồn app
+        run: |
+          mkdir -p site
 
-      - uses: actions/setup-java@v4
+          cat > site/manifest.json <<'EOF'
+          {
+            "name": "Tuyến Đường Xe Máy",
+            "short_name": "XeOm Route",
+            "start_url": ".",
+            "display": "standalone",
+            "background_color": "#ffffff",
+            "theme_color": "#1a73e8",
+            "icons": [
+              {"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+            ]
+          }
+          EOF
+
+          cat > site/icon.svg <<'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#1a73e8"/><text x="50" y="68" font-size="56" text-anchor="middle">🛵</text></svg>
+          EOF
+
+          cat > site/sw.js <<'EOF'
+          self.addEventListener('install', e => self.skipWaiting());
+          self.addEventListener('activate', e => self.clients.claim());
+          self.addEventListener('fetch', e => {});
+          EOF
+
+          cat > site/index.html <<'EOF'
+          <!DOCTYPE html>
+          <html lang="vi">
+          <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+          <meta name="theme-color" content="#1a73e8">
+          <link rel="manifest" href="manifest.json">
+          <title>Tuyến Đường Xe Máy</title>
+          <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+          <style>
+            *{box-sizing:border-box}
+            html,body{margin:0;height:100%;font-family:system-ui,Roboto,Arial,sans-serif}
+            #map{position:absolute;inset:0}
+            .top{position:absolute;top:env(safe-area-inset-top,0);left:0;right:0;z-index:1000;padding:10px}
+            .search{display:flex;background:#fff;border-radius:28px;box-shadow:0 2px 8px rgba(0,0,0,.35);overflow:hidden}
+            .search input{flex:1;border:0;padding:14px 16px;font-size:16px;outline:0;min-width:0}
+            .search button{border:0;background:#fff;font-size:20px;padding:0 14px}
+            #sug{background:#fff;border-radius:12px;margin-top:6px;box-shadow:0 2px 8px rgba(0,0,0,.3);display:none;max-height:40vh;overflow:auto}
+            #sug div{padding:12px 16px;border-bottom:1px solid #eee;font-size:14px}
+            #banner{display:none;background:#0b8043;color:#fff;border-radius:14px;margin-top:8px;padding:12px 16px;font-size:19px;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+            #banner small{display:block;font-weight:400;font-size:13px;opacity:.9}
+            .sheet{position:absolute;left:0;right:0;bottom:0;z-index:1000;background:#fff;border-radius:18px 18px 0 0;box-shadow:0 -2px 10px rgba(0,0,0,.3);padding:12px 14px calc(12px + env(safe-area-inset-bottom,0));max-height:55vh;overflow:auto}
+            .opts{display:flex;gap:8px;flex-wrap:wrap;font-size:13px;margin-bottom:8px;align-items:center}
+            .opts label{display:flex;align-items:center;gap:4px}
+            .opts input[type=text]{flex:1;min-width:120px;padding:6px;border:1px solid #ccc;border-radius:8px}
+            .route{border:2px solid #ddd;border-radius:12px;padding:10px 12px;margin-bottom:8px}
+            .route.sel{border-color:#1a73e8;background:#e8f0fe}
+            .route b{font-size:18px}
+            .route span{color:#555;font-size:13px}
+            .tag{display:inline-block;background:#1a73e8;color:#fff;border-radius:6px;padding:1px 6px;font-size:11px;margin-left:6px}
+            .tag.g{background:#0b8043}
+            .btns{display:flex;gap:8px}
+            .btns button{flex:1;padding:13px;border:0;border-radius:24px;font-size:15px;font-weight:600;color:#fff;background:#1a73e8}
+            .btns button.alt{background:#fff;color:#1a73e8;border:2px solid #1a73e8}
+            .btns button.red{background:#d93025}
+            #speed{position:absolute;left:10px;bottom:46vh;z-index:900;background:#fff;border-radius:50%;width:62px;height:62px;display:none;align-items:center;justify-content:center;flex-direction:column;box-shadow:0 2px 6px rgba(0,0,0,.4);font-weight:700;font-size:20px;line-height:1}
+            #speed small{font-size:10px;font-weight:400}
+            #recenter{position:absolute;right:10px;bottom:46vh;z-index:900;background:#fff;border:0;border-radius:50%;width:48px;height:48px;font-size:22px;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+            #msg{font-size:13px;color:#d93025;margin-bottom:6px}
+            .chip{background:#e8f0fe;border-radius:14px;padding:4px 10px;font-size:13px}.chip i{margin-left:6px;color:#888;font-style:normal}
+          #eta{display:none;font-size:15px;text-align:center;margin-bottom:8px}
+          .me{width:22px;height:22px;background:#1a73e8;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 6px rgba(26,115,232,.25)}
+          </style>
+          </head>
+          <body>
+          <div id="map"></div>
+
+          <div class="top">
+            <div class="search">
+              <input id="q" placeholder="Bạn muốn đi đâu? (nhập địa chỉ)" autocomplete="off">
+              <button id="go">🔍</button>
+            </div>
+            <div id="sug"></div>
+            <div id="banner"></div>
+          </div>
+
+          <div id="speed"><span id="spv">0</span><small>km/h</small></div>
+          <button id="recenter">🎯</button>
+
+          <div class="sheet" id="sheet">
+            <div class="opts">
+              <label><input type="checkbox" id="alley" checked> Ưu tiên đường nhỏ / hẻm</label>
+              <label><input type="checkbox" id="voice" checked> Giọng nói</label>
+              <button id="savef" style="border:1px solid #ccc;background:#fff;border-radius:14px;padding:4px 10px">⭐ Lưu điểm đến</button>
+              <input type="text" id="key" placeholder="TomTom API key (tuỳ chọn – để có dữ liệu kẹt xe thật)">
+            </div>
+            <div id="msg"></div>
+            <div id="fav" class="opts"></div>
+            <div id="eta"></div>
+            <div id="list"><span style="color:#666;font-size:14px">Nhập điểm đến hoặc chạm vào bản đồ để chọn điểm đến.</span></div>
+            <div class="btns" id="btns" style="display:none">
+              <button id="start">▶ Bắt đầu chạy</button>
+              <button id="gmaps" class="alt">Mở Google Maps</button>
+            </div>
+          </div>
+
+          <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+          <script>
+          if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+
+          const $ = id => document.getElementById(id);
+          const map = L.map('map', {zoomControl:false}).setView([10.7769,106.7009], 13);
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
+
+          let me=null, meMarker=null, destMarker=null, dest=null;
+          let routes=[], layers=[], sel=0, navigating=false, follow=true;
+          let stepIdx=0, lastReroute=0, rerouting=false, wake=null, lastSpoken=-1;
+          const COLORS=['#1a73e8','#7b7b7b','#9c27b0'];
+
+          $('key').value = localStorage.getItem('tt_key') || '';
+          let flow=null;
+          function setFlow(){
+            if(flow){ map.removeLayer(flow); flow=null; }
+            const k=$('key').value.trim();
+            if(k) flow=L.tileLayer('https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key='+k,{opacity:.8,maxZoom:19}).addTo(map);
+          }
+          $('key').onchange = () => { localStorage.setItem('tt_key', $('key').value.trim()); setFlow(); };
+          setFlow();
+
+          function hav(a,b){
+            const R=6371000, r=Math.PI/180;
+            const dLa=(b[0]-a[0])*r, dLo=(b[1]-a[1])*r;
+            const x=Math.sin(dLa/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dLo/2)**2;
+            return 2*R*Math.asin(Math.sqrt(x));
+          }
+          function fmtT(s){ const m=Math.round(s/60); return m<60? m+' phút' : Math.floor(m/60)+' giờ '+(m%60)+' phút'; }
+          function fmtD(m){ return m>=1000 ? (m/1000).toFixed(1)+' km' : Math.round(m)+' m'; }
+          function say(t){
+            if(!$('voice').checked || !('speechSynthesis' in window)) return;
+            const u=new SpeechSynthesisUtterance(t); u.lang='vi-VN'; speechSynthesis.cancel(); speechSynthesis.speak(u);
+          }
+          function msg(t){ $('msg').textContent=t||''; }
+
+          // ---------- GPS thời gian thực ----------
+          function onPos(p){
+            const c=[p.coords.latitude,p.coords.longitude];
+            me=c;
+            if(!meMarker){
+              meMarker=L.marker(c,{icon:L.divIcon({className:'',html:'<div class="me"></div>',iconSize:[22,22]})}).addTo(map);
+              map.setView(c,16);
+            } else meMarker.setLatLng(c);
+            const sp=p.coords.speed;
+            if(navigating){
+              $('spv').textContent = sp!=null ? Math.round(sp*3.6) : 0;
+              if(follow) map.setView(c, Math.max(map.getZoom(),17), {animate:true});
+              trackNav(c);
+            }
+          }
+          const BG=(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform())?Capacitor.Plugins.BackgroundGeolocation:null;
+          let bgId=null;
+          if('geolocation' in navigator){
+            navigator.geolocation.watchPosition(onPos, e=>msg('Không lấy được GPS: '+e.message), {enableHighAccuracy:true, maximumAge:1000, timeout:15000});
+          } else msg('Thiết bị không hỗ trợ GPS.');
+          async function startBG(){
+            if(!BG||bgId!==null) return;
+            try{
+              bgId=await BG.addWatcher({backgroundMessage:'Đang dẫn đường',backgroundTitle:'Tuyến Đường Xe Máy',requestPermissions:true,stale:false,distanceFilter:5},(l,err)=>{
+                if(err){ if(err.code==='NOT_AUTHORIZED') msg('Hãy cấp quyền vị trí "Luôn cho phép" trong Cài đặt.'); return; }
+                if(l) onPos({coords:{latitude:l.latitude,longitude:l.longitude,speed:l.speed,heading:l.bearing}});
+              });
+            }catch(e){ msg('Không bật được GPS chạy nền.'); }
+          }
+          function stopBG(){ if(BG&&bgId!==null){ BG.removeWatcher({id:bgId}); bgId=null; } }
+          map.on('dragstart', ()=>{ follow=false; });
+          $('recenter').onclick=()=>{ follow=true; if(me) map.setView(me,17); };
+
+          // ---------- Tìm địa chỉ ----------
+          let tmr;
+          $('q').oninput=()=>{ clearTimeout(tmr); tmr=setTimeout(search,500); };
+          $('go').onclick=search;
+          async function search(){
+            const q=$('q').value.trim(); if(q.length<3){ $('sug').style.display='none'; return; }
+            try{
+              let url='https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=vn&q='+encodeURIComponent(q);
+              if(me) url+='&viewbox='+(me[1]-0.4)+','+(me[0]+0.4)+','+(me[1]+0.4)+','+(me[0]-0.4);
+              const r=await (await fetch(url)).json();
+              const s=$('sug'); s.innerHTML='';
+              r.forEach(x=>{
+                const d=document.createElement('div'); d.textContent=x.display_name;
+                d.onclick=()=>{ s.style.display='none'; $('q').value=x.display_name.split(',').slice(0,3).join(','); setDest([+x.lat,+x.lon]); };
+                s.appendChild(d);
+              });
+              s.style.display=r.length?'block':'none';
+              if(!r.length) msg('Không tìm thấy địa chỉ.');
+            }catch(e){ msg('Lỗi tìm địa chỉ.'); }
+          }
+          map.on('click', e=>{ if(!navigating) setDest([e.latlng.lat,e.latlng.lng]); });
+
+          function setDest(c){
+            dest=c;
+            if(destMarker) destMarker.setLatLng(c); else destMarker=L.marker(c).addTo(map);
+            findRoutes();
+          }
+          $('alley').onchange=()=>{ if(dest) findRoutes(); };
+          let favs=[]; try{ favs=JSON.parse(localStorage.getItem('favs')||'[]'); }catch(e){}
+          function renderFav(){
+            const f=$('fav'); f.innerHTML='';
+            favs.forEach((p,i)=>{
+              const b=document.createElement('span'); b.className='chip'; b.textContent='⭐ '+p.n;
+              b.onclick=()=>{ $('q').value=p.n; setDest(p.c); };
+              const x=document.createElement('i'); x.textContent='✕';
+              x.onclick=e=>{ e.stopPropagation(); favs.splice(i,1); localStorage.setItem('favs',JSON.stringify(favs)); renderFav(); };
+              b.appendChild(x); f.appendChild(b);
+            });
+          }
+          $('savef').onclick=()=>{
+            if(!dest){ msg('Hãy chọn điểm đến trước.'); return; }
+            const n=prompt('Tên địa điểm?', $('q').value.split(',')[0]||'Điểm đến'); if(!n) return;
+            favs.push({n:n,c:dest}); localStorage.setItem('favs',JSON.stringify(favs)); renderFav();
+          };
+          renderFav();
+
+          // ---------- Tìm tuyến ----------
+          function decode6(str){
+            let i=0,lat=0,lon=0,out=[];
+            while(i<str.length){
+              let b,s=0,r=0;
+              do{b=str.charCodeAt(i++)-63;r|=(b&31)<<s;s+=5}while(b>=32);
+              lat+=(r&1)?~(r>>1):(r>>1);
+              s=0;r=0;
+              do{b=str.charCodeAt(i++)-63;r|=(b&31)<<s;s+=5}while(b>=32);
+              lon+=(r&1)?~(r>>1):(r>>1);
+              out.push([lat/1e6,lon/1e6]);
+            }
+            return out;
+          }
+
+          async function valhalla(from){
+            const vs=$('alley').checked?[0.05,0.6]:[0.6];
+            const res=await Promise.allSettled(vs.map(u=>valhallaOne(from,u)));
+            const all=[].concat(...res.filter(x=>x.status==='fulfilled').map(x=>x.value));
+            if(!all.length) throw new Error('Không có tuyến');
+            const seen={};
+            return all.filter(r=>{ const k=Math.round(r.time/30)+'-'+Math.round(r.dist/80); if(seen[k]) return false; seen[k]=1; return true; })
+              .sort((a,b)=>a.time-b.time).slice(0,3);
+          }
+          async function valhallaOne(from,up){
+            const body={
+              locations:[{lat:from[0],lon:from[1]},{lat:dest[0],lon:dest[1]}],
+              costing:'motor_scooter',
+              costing_options:{motor_scooter:{use_primary:up, use_hills:0.5}},
+              alternates:2,
+              directions_options:{language:'vi-VN',units:'kilometers'}
+            };
+            const r=await fetch('https://valhalla1.openstreetmap.de/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+            const j=await r.json();
+            if(!j.trip) throw new Error(j.error||'Không có tuyến');
+            const trips=[j.trip].concat((j.alternates||[]).map(a=>a.trip));
+            return trips.map(t=>{
+              const leg=t.legs[0], pts=decode6(leg.shape);
+              return {
+                pts, time:t.summary.time, dist:t.summary.length*1000, delay:0, traffic:false,
+                steps:leg.maneuvers.map(m=>({text:m.instruction, pt:pts[m.begin_shape_index], len:m.length*1000}))
+              };
+            });
+          }
+
+          async function tomtom(from,key){
+            const u='https://api.tomtom.com/routing/1/calculateRoute/'+from[0]+','+from[1]+':'+dest[0]+','+dest[1]+
+              '/json?key='+key+'&travelMode=motorcycle&traffic=true&routeType=fastest&maxAlternatives=2&computeTravelTimeFor=all&instructionsType=text&language=vi-VN';
+            const r=await fetch(u); const j=await r.json();
+            if(!j.routes) throw new Error((j.error&&j.error.description)||'TomTom lỗi');
+            return j.routes.map(rt=>{
+              const pts=rt.legs[0].points.map(p=>[p.latitude,p.longitude]);
+              const ins=(rt.guidance&&rt.guidance.instructions)||[];
+              return {
+                pts, time:rt.summary.travelTimeInSeconds, dist:rt.summary.lengthInMeters,
+                delay:rt.summary.trafficDelayInSeconds||0, traffic:true,
+                steps:ins.map(i=>({text:i.message, pt:[i.point.latitude,i.point.longitude], len:0}))
+              };
+            });
+          }
+
+          async function findRoutes(){
+            if(!me){ msg('Đang chờ GPS... hãy bật định vị rồi thử lại.'); return; }
+            msg('Đang tìm tuyến...'); $('list').innerHTML='';
+            const key=$('key').value.trim();
+            try{
+              routes = key ? await tomtom(me,key) : await valhalla(me);
+            }catch(e){
+              if(key){ try{ routes=await valhalla(me); msg('TomTom lỗi ('+e.message+'), dùng bản đồ miễn phí (không có kẹt xe thật).'); }catch(e2){ msg('Lỗi: '+e2.message); return; } }
+              else { msg('Lỗi tìm tuyến: '+e.message); return; }
+            }
+            msg('');
+            if(!key) msg('Chế độ miễn phí: không có dữ liệu kẹt xe thời gian thực. Nhập TomTom key hoặc bấm "Mở Google Maps" để xem kẹt xe thật.');
+            else if(routes[0] && routes[0].traffic) msg('');
+            sel=0; drawRoutes();
+          }
+
+          function drawRoutes(){
+            layers.forEach(l=>map.removeLayer(l)); layers=[];
+            const fastest=Math.min(...routes.map(r=>r.time)), shortest=Math.min(...routes.map(r=>r.dist));
+            routes.forEach((r,i)=>{
+              if(i===sel) return;
+              const l=L.polyline(r.pts,{color:'#888',weight:6,opacity:.7}).addTo(map);
+              l.on('click',()=>{sel=i;drawRoutes();}); layers.push(l);
+            });
+            const main=L.polyline(routes[sel].pts,{color:COLORS[0],weight:8,opacity:.95}).addTo(map);
+            layers.push(main);
+            if(!navigating) map.fitBounds(main.getBounds(),{padding:[40,40],paddingBottomRight:[40,280]});
+
+            const list=$('list'); list.innerHTML='';
+            routes.forEach((r,i)=>{
+              const d=document.createElement('div'); d.className='route'+(i===sel?' sel':'');
+              let tags='';
+              if(r.time===fastest) tags+='<span class="tag">Nhanh nhất</span>';
+              if(r.dist===shortest) tags+='<span class="tag g">Ngắn nhất</span>';
+              d.innerHTML='<b>'+fmtT(r.time)+'</b> <span>('+fmtD(r.dist)+')</span>'+tags+
+                (r.traffic?'<br><span>'+(r.delay>60?'Kẹt xe: +'+fmtT(r.delay):'Thông thoáng')+'</span>':'');
+              d.onclick=()=>{sel=i;drawRoutes();};
+              list.appendChild(d);
+            });
+            $('btns').style.display='flex';
+          }
+
+          // ---------- Google Maps ----------
+          $('gmaps').onclick=()=>{
+            if(!dest) return;
+            let u='https://www.google.com/maps/dir/?api=1&destination='+dest[0]+','+dest[1]+'&travelmode=two-wheeler&dir_action=navigate';
+            if(me) u+='&origin='+me[0]+','+me[1];
+            window.open(u,'_blank');
+          };
+
+          // ---------- Dẫn đường ----------
+          $('start').onclick=async()=>{
+            if(navigating){ stopNav(); return; }
+            navigating=true; follow=true; stepIdx=0; lastSpoken=-1;
+            $('start').textContent='■ Kết thúc'; $('start').classList.add('red');
+            $('sheet').style.maxHeight='22vh'; $('list').style.display='none'; $('speed').style.display='flex';
+            $('banner').style.display='block';
+            $('sug').style.display='none';
+            try{ if('wakeLock' in navigator) wake=await navigator.wakeLock.request('screen'); }catch(e){}
+            say('Bắt đầu dẫn đường'); startBG(); $('eta').style.display='block';
+            if(me) map.setView(me,17);
+            showStep();
+          };
+          function stopNav(){
+            navigating=false; stopBG(); $('eta').style.display='none';
+            $('start').textContent='▶ Bắt đầu chạy'; $('start').classList.remove('red');
+            $('sheet').style.maxHeight='55vh'; $('list').style.display='block'; $('speed').style.display='none';
+            $('banner').style.display='none';
+            if(wake){ wake.release(); wake=null; }
+            if('speechSynthesis' in window) speechSynthesis.cancel();
+            drawRoutes();
+          }
+          function showStep(){
+            const st=routes[sel].steps; if(!st.length) return;
+            const s=st[Math.min(stepIdx,st.length-1)];
+            let d=me&&s.pt?hav(me,s.pt):0;
+            $('banner').innerHTML=(s.text||'Đi thẳng')+'<small>Còn '+fmtD(d)+'</small>';
+          }
+          function trackNav(c){
+            const r=routes[sel], st=r.steps;
+            // chuyển bước kế tiếp
+            while(stepIdx<st.length-1 && st[stepIdx].pt && hav(c,st[stepIdx].pt)<25) stepIdx++;
+            showStep();
+            const s=st[Math.min(stepIdx,st.length-1)];
+            if(s && s.pt){
+              const d=hav(c,s.pt);
+              if(d<150 && lastSpoken!==stepIdx){ lastSpoken=stepIdx; say('Phía trước '+Math.round(d/10)*10+' mét, '+s.text); }
+            }
+            // đến nơi
+            if(hav(c,dest)<30){ say('Bạn đã đến nơi'); stopNav(); return; }
+            // lệch tuyến -> tính lại
+            let min=1e9, mi=0; for(let i=0;i<r.pts.length;i+=2){ const d=hav(c,r.pts[i]); if(d<min){ min=d; mi=i; } }
+          if(!r.cum){ r.cum=[0]; for(let i=1;i<r.pts.length;i++) r.cum[i]=r.cum[i-1]+hav(r.pts[i-1],r.pts[i]); }
+          const tot=r.cum[r.cum.length-1]||1, rem=Math.max(0,tot-r.cum[mi]), left=r.time*rem/tot;
+          $('eta').innerHTML='<b>'+new Date(Date.now()+left*1000).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})+'</b> đến nơi · còn '+fmtD(rem)+' · '+fmtT(left);
+            if(min>80 && !rerouting && Date.now()-lastReroute>15000){
+              rerouting=true; lastReroute=Date.now(); say('Đang tính lại đường');
+              findRoutesQuiet().finally(()=>{rerouting=false;});
+            }
+          }
+          async function findRoutesQuiet(){
+            const key=$('key').value.trim();
+            try{
+              routes = key ? await tomtom(me,key) : await valhalla(me);
+              sel=0; stepIdx=0; lastSpoken=-1;
+              layers.forEach(l=>map.removeLayer(l)); layers=[];
+              layers.push(L.polyline(routes[0].pts,{color:COLORS[0],weight:8}).addTo(map));
+            }catch(e){}
+          }
+          </script>
+          </body>
+          </html>
+          EOF
+
+      - name: Upload site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Setup Node
+        continue-on-error: true
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java
+        continue-on-error: true
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: 17
 
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Tao ma nguon app
+      - name: Build APK Android (Capacitor + GPS chạy nền)
+        id: apk
+        continue-on-error: true
         run: |
-          mkdir -p .
-          cat > settings.gradle <<'__EOF__'
-          pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = "NfcData"
-          include ":app"
-          __EOF__
-          mkdir -p .
-          cat > build.gradle <<'__EOF__'
-          plugins {
-              id 'com.android.application' version '8.5.2' apply false
-              id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
-          }
-          __EOF__
-          mkdir -p .
-          cat > gradle.properties <<'__EOF__'
-          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
-          android.useAndroidX=false
-          kotlin.code.style=official
-          __EOF__
-          mkdir -p app
-          cat > app/build.gradle <<'__EOF__'
-          plugins {
-              id 'com.android.application'
-              id 'org.jetbrains.kotlin.android'
-          }
-          android {
-              namespace 'com.example.nfcdata'
-              compileSdk 34
-              defaultConfig {
-                  applicationId "com.example.nfcdata"
-                  minSdk 21
-                  targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
-              }
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-              kotlinOptions { jvmTarget = '17' }
-          }
-          __EOF__
-          mkdir -p app/src/main
-          cat > app/src/main/AndroidManifest.xml <<'__EOF__'
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.NFC" />
-              <uses-feature android:name="android.hardware.nfc" android:required="true" />
-              <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
+          npm init -y
+          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/background-geolocation
+          npx cap init "XeOm Route" com.xeom.route --web-dir site
+          npx cap add android
+          M=android/app/src/main/AndroidManifest.xml
+          P='<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/><uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>'
+          sed -i "s#</manifest>#$P</manifest>#" $M
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
 
-              <application
-                  android:label="@string/app_name"
-                  android:theme="@android:style/Theme.Material.Light.DarkActionBar">
+      - name: Publish APK (GitHub Releases)
+        if: steps.apk.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk XeOmRoute.apk
+          gh release delete apk-latest --cleanup-tag -y || true
+          gh release create apk-latest XeOmRoute.apk --title "XeOm Route APK" --notes "Tải XeOmRoute.apk về điện thoại Android để cài."
 
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:launchMode="singleTop">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                      <intent-filter>
-                          <action android:name="android.nfc.action.NDEF_DISCOVERED" />
-                          <category android:name="android.intent.category.DEFAULT" />
-                          <data android:mimeType="text/plain" />
-                      </intent-filter>
-                  </activity>
-
-                  <service
-                      android:name=".HceService"
-                      android:exported="true"
-                      android:permission="android.permission.BIND_NFC_SERVICE">
-                      <intent-filter>
-                          <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
-                      </intent-filter>
-                      <meta-data
-                          android:name="android.nfc.cardemulation.host_apdu_service"
-                          android:resource="@xml/apduservice" />
-                  </service>
-              </application>
-          </manifest>
-          __EOF__
-          mkdir -p app/src/main/res/values
-          cat > app/src/main/res/values/strings.xml <<'__EOF__'
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <string name="app_name">NFC Data</string>
-          </resources>
-          __EOF__
-          mkdir -p app/src/main/res/xml
-          cat > app/src/main/res/xml/apduservice.xml <<'__EOF__'
-          <?xml version="1.0" encoding="utf-8"?>
-          <host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
-              android:description="@string/app_name"
-              android:requireDeviceUnlock="false">
-              <aid-group android:description="@string/app_name" android:category="other">
-                  <aid-filter android:name="D2760000850101" />
-              </aid-group>
-          </host-apdu-service>
-          __EOF__
-          mkdir -p app/src/main/java/com/example/nfcdata
-          cat > app/src/main/java/com/example/nfcdata/HceService.kt <<'__EOF__'
-          package com.example.nfcdata
-
-          import android.nfc.cardemulation.HostApduService
-          import android.os.Bundle
-          import android.util.Base64
-
-          // Giả lập thẻ NFC Forum Type 4 (NDEF) -> điện thoại/thiết bị khác chạm vào là đọc được
-          class HceService : HostApduService() {
-
-              private var appSelected = false
-              private var selected = 0 // 0: chưa chọn, 1: CC, 2: NDEF
-
-              private fun b(vararg i: Int) = ByteArray(i.size) { i[it].toByte() }
-
-              private val aid = b(0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01)
-              private val ok = b(0x90, 0x00)
-              private val notFound = b(0x6A, 0x82)
-              private val wrongOffset = b(0x6B, 0x00)
-              private val insNotSupported = b(0x6D, 0x00)
-              private val cc = b(0x00, 0x0F, 0x20, 0x00, 0x3B, 0x00, 0x34, 0x04, 0x06, 0xE1, 0x04, 0x7F, 0xFF, 0x00, 0xFF)
-
-              private fun ndefFile(): ByteArray {
-                  val s = getSharedPreferences("nfc", MODE_PRIVATE).getString("ndef", null) ?: return b(0, 0)
-                  val msg = Base64.decode(s, Base64.NO_WRAP)
-                  return b(msg.size shr 8, msg.size and 0xFF) + msg
-              }
-
-              override fun processCommandApdu(c: ByteArray, extras: Bundle?): ByteArray {
-                  if (c.size < 4) return insNotSupported
-                  if (!getSharedPreferences("nfc", MODE_PRIVATE).getBoolean("on", false)) return notFound
-                  val ins = c[1].toInt() and 0xFF
-                  val p1 = c[2].toInt() and 0xFF
-                  val p2 = c[3].toInt() and 0xFF
-
-                  when (ins) {
-                      0xA4 -> {
-                          val lc = if (c.size > 4) c[4].toInt() and 0xFF else 0
-                          val data = if (c.size >= 5 + lc) c.copyOfRange(5, 5 + lc) else ByteArray(0)
-                          if (p1 == 0x04) {
-                              return if (data.contentEquals(aid)) { appSelected = true; selected = 0; ok } else notFound
-                          }
-                          if (p1 == 0x00 && appSelected && data.size == 2) {
-                              val id = ((data[0].toInt() and 0xFF) shl 8) or (data[1].toInt() and 0xFF)
-                              selected = when (id) { 0xE103 -> 1; 0xE104 -> 2; else -> 0 }
-                              return if (selected != 0) ok else notFound
-                          }
-                          return notFound
-                      }
-                      0xB0 -> {
-                          if (!appSelected || selected == 0) return notFound
-                          val file = if (selected == 1) cc else ndefFile()
-                          val off = (p1 shl 8) or p2
-                          var le = if (c.size > 4) c[4].toInt() and 0xFF else 0
-                          if (le == 0) le = 256
-                          if (off > file.size) return wrongOffset
-                          val end = minOf(file.size, off + le)
-                          return file.copyOfRange(off, end) + ok
-                      }
-                  }
-                  return insNotSupported
-              }
-
-              override fun onDeactivated(reason: Int) {
-                  appSelected = false
-                  selected = 0
-              }
-          }
-          __EOF__
-          mkdir -p app/src/main/java/com/example/nfcdata
-          cat > app/src/main/java/com/example/nfcdata/MainActivity.kt <<'__EOF__'
-          package com.example.nfcdata
-
-          import android.app.Activity
-          import android.app.PendingIntent
-          import android.content.Intent
-          import android.nfc.NdefMessage
-          import android.nfc.NdefRecord
-          import android.nfc.NfcAdapter
-          import android.nfc.Tag
-          import android.nfc.tech.Ndef
-          import android.nfc.tech.NdefFormatable
-          import android.os.Build
-          import android.os.Bundle
-          import android.util.Base64
-          import android.view.Gravity
-          import android.view.WindowManager
-          import android.widget.Button
-          import android.widget.EditText
-          import android.widget.LinearLayout
-          import android.widget.RadioButton
-          import android.widget.RadioGroup
-          import android.widget.ScrollView
-          import android.widget.TextView
-
-          class MainActivity : Activity() {
-
-              private var nfc: NfcAdapter? = null
-              private lateinit var input: EditText
-              private lateinit var types: RadioGroup
-              private lateinit var status: TextView
-              private lateinit var output: TextView
-              private var writeMode = false
-
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                  nfc = NfcAdapter.getDefaultAdapter(this)
-                  buildUi()
-                  val a = nfc
-                  when {
-                      a == null -> setStatus("Thiết bị này không có NFC")
-                      !a.isEnabled -> setStatus("Hãy bật NFC trong Cài đặt")
-                      else -> setStatus("Sẵn sàng. Chọn một chức năng bên dưới.")
-                  }
-                  handleIntent(intent)
-              }
-
-              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-              private fun btn(t: String, f: () -> Unit) = Button(this).apply {
-                  text = t
-                  isAllCaps = false
-                  setOnClickListener { f() }
-              }
-
-              private fun buildUi() {
-                  val root = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(dp(16), dp(16), dp(16), dp(16))
-                  }
-                  root.addView(TextView(this).apply { text = "NFC Data"; textSize = 24f })
-
-                  input = EditText(this).apply {
-                      hint = "Nhập dữ liệu (văn bản, link hoặc số điện thoại)"
-                      minLines = 3
-                      gravity = Gravity.TOP
-                  }
-                  root.addView(input)
-
-                  types = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-                  listOf("Văn bản", "URL", "Số ĐT").forEachIndexed { i, t ->
-                      types.addView(RadioButton(this).apply { text = t; id = i + 1 })
-                  }
-                  types.check(1)
-                  root.addView(types)
-
-                  root.addView(btn("📡 Phát dữ liệu qua NFC (điện thoại này làm thẻ)") { startEmu() })
-                  root.addView(btn("⏹ Dừng phát") { stopEmu() })
-                  root.addView(btn("✍️ Ghi vào thẻ NFC (rồi chạm thẻ)") { startWrite() })
-                  root.addView(btn("📖 Đọc thẻ NFC / điện thoại đang phát") { startRead() })
-
-                  status = TextView(this).apply { textSize = 15f; setPadding(0, dp(12), 0, dp(8)) }
-                  output = TextView(this).apply { textSize = 17f; setTextIsSelectable(true) }
-                  root.addView(status)
-                  root.addView(output)
-
-                  setContentView(ScrollView(this).apply { addView(root) })
-              }
-
-              private fun setStatus(s: String) { status.text = s }
-
-              private fun buildMessage(): NdefMessage? {
-                  val s = input.text.toString().trim()
-                  if (s.isEmpty()) { setStatus("⚠️ Bạn chưa nhập dữ liệu"); return null }
-                  val rec = when (types.checkedRadioButtonId) {
-                      2 -> NdefRecord.createUri(if (s.contains("://")) s else "https://$s")
-                      3 -> NdefRecord.createUri("tel:" + s.replace(" ", ""))
-                      else -> NdefRecord.createTextRecord("vi", s)
-                  }
-                  return NdefMessage(arrayOf(rec))
-              }
-
-              // ---- Điện thoại làm thẻ (HCE) ----
-              private fun startEmu() {
-                  val m = buildMessage() ?: return
-                  if (!packageManager.hasSystemFeature("android.hardware.nfc.hce")) {
-                      setStatus("⚠️ Máy này không hỗ trợ giả lập thẻ (HCE). Dùng chức năng ghi thẻ NFC."); return
-                  }
-                  getSharedPreferences("nfc", MODE_PRIVATE).edit()
-                      .putString("ndef", Base64.encodeToString(m.toByteArray(), Base64.NO_WRAP))
-                      .putBoolean("on", true).apply()
-                  writeMode = false
-                  setStatus("📡 Đang phát. Mở khóa màn hình, giữ màn hình sáng và chạm mặt lưng điện thoại vào thiết bị cần đọc.")
-              }
-
-              private fun stopEmu() {
-                  getSharedPreferences("nfc", MODE_PRIVATE).edit().putBoolean("on", false).apply()
-                  setStatus("Đã dừng phát.")
-              }
-
-              // ---- Ghi / Đọc thẻ ----
-              private fun startWrite() {
-                  if (buildMessage() == null) return
-                  writeMode = true
-                  setStatus("✍️ Chạm thẻ NFC vào mặt lưng điện thoại để ghi...")
-              }
-
-              private fun startRead() {
-                  writeMode = false
-                  setStatus("📖 Chạm thẻ NFC (hoặc điện thoại đang phát) vào mặt lưng để đọc...")
-              }
-
-              private fun getTag(i: Intent): Tag? =
-                  if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(NfcAdapter.EXTRA_TAG, Tag::class.java)
-                  else @Suppress("DEPRECATION") i.getParcelableExtra(NfcAdapter.EXTRA_TAG)
-
-              private fun handleIntent(i: Intent?) {
-                  i ?: return
-                  val a = i.action
-                  if (a != NfcAdapter.ACTION_TAG_DISCOVERED && a != NfcAdapter.ACTION_TECH_DISCOVERED &&
-                      a != NfcAdapter.ACTION_NDEF_DISCOVERED) return
-                  val tag = getTag(i) ?: return
-                  if (writeMode) writeTag(tag) else readTag(tag)
-              }
-
-              private fun writeTag(tag: Tag) {
-                  val msg = buildMessage() ?: return
-                  try {
-                      val ndef = Ndef.get(tag)
-                      if (ndef != null) {
-                          ndef.connect()
-                          if (!ndef.isWritable) throw Exception("Thẻ chỉ đọc")
-                          if (ndef.maxSize < msg.toByteArray().size) throw Exception("Dữ liệu quá lớn cho thẻ này (${ndef.maxSize} byte)")
-                          ndef.writeNdefMessage(msg)
-                          ndef.close()
-                      } else {
-                          val f = NdefFormatable.get(tag) ?: throw Exception("Thẻ không hỗ trợ NDEF")
-                          f.connect()
-                          f.format(msg)
-                          f.close()
-                      }
-                      writeMode = false
-                      setStatus("✅ Đã ghi thẻ thành công. Chạm lại ở chế độ đọc để kiểm tra.")
-                  } catch (e: Exception) {
-                      setStatus("❌ Ghi thất bại: ${e.message}. Giữ thẻ sát máy rồi thử lại.")
-                  }
-              }
-
-              private fun readTag(tag: Tag) {
-                  val id = tag.id.joinToString(":") { "%02X".format(it) }
-                  try {
-                      val ndef = Ndef.get(tag)
-                      if (ndef == null) {
-                          setStatus("Thẻ $id không có dữ liệu NDEF")
-                          output.text = tag.techList.joinToString("\n")
-                          return
-                      }
-                      ndef.connect()
-                      val m = ndef.ndefMessage
-                      ndef.close()
-                      if (m == null || m.records.isEmpty()) {
-                          setStatus("Thẻ $id trống"); output.text = ""
-                      } else {
-                          setStatus("✅ Đã đọc thẻ $id")
-                          output.text = describe(m)
-                      }
-                  } catch (e: Exception) {
-                      setStatus("❌ Đọc thất bại: ${e.message}")
-                  }
-              }
-
-              private fun text(p: ByteArray): String {
-                  if (p.isEmpty()) return ""
-                  val enc = if ((p[0].toInt() and 0x80) == 0) Charsets.UTF_8 else Charsets.UTF_16
-                  val l = p[0].toInt() and 0x3F
-                  return String(p, l + 1, p.size - l - 1, enc)
-              }
-
-              private fun describe(m: NdefMessage): String = m.records.joinToString("\n\n") { r ->
-                  val uri = r.toUri()
-                  when {
-                      r.tnf == NdefRecord.TNF_WELL_KNOWN && r.type.contentEquals(NdefRecord.RTD_TEXT) -> "📝 " + text(r.payload)
-                      uri != null -> "🔗 $uri"
-                      else -> "📦 " + String(r.payload, Charsets.UTF_8)
-                  }
-              }
-
-              override fun onNewIntent(intent: Intent) {
-                  super.onNewIntent(intent)
-                  setIntent(intent)
-                  handleIntent(intent)
-              }
-
-              override fun onResume() {
-                  super.onResume()
-                  val a = nfc ?: return
-                  if (!a.isEnabled) return
-                  val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
-                  val pi = PendingIntent.getActivity(
-                      this, 0,
-                      Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags
-                  )
-                  a.enableForegroundDispatch(this, pi, null, null)
-              }
-
-              override fun onPause() {
-                  super.onPause()
-                  try { nfc?.disableForegroundDispatch(this) } catch (_: Exception) {}
-              }
-          }
-          __EOF__
-          echo "Đã tạo xong mã nguồn"
-
-      - name: Build APK
-        run: gradle assembleDebug --no-daemon --stacktrace
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: NfcData-apk
-          path: app/build/outputs/apk/debug/*.apk
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
