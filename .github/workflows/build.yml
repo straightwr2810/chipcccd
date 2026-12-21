@@ -1,472 +1,363 @@
-name: Build XeOm Route App
+name: Build Spam Call Blocker APK
 
 on:
   push:
-    branches: [main]
+    branches: [ main, master ]
   workflow_dispatch:
-
-permissions:
-  contents: write
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Tạo mã nguồn app
-        run: |
-          mkdir -p site
+      - name: Checkout
+        uses: actions/checkout@v4
 
-          cat > site/manifest.json <<'EOF'
-          {
-            "name": "Tuyến Đường Xe Máy",
-            "short_name": "XeOm Route",
-            "start_url": ".",
-            "display": "standalone",
-            "background_color": "#ffffff",
-            "theme_color": "#1a73e8",
-            "icons": [
-              {"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
-            ]
-          }
-          EOF
-
-          cat > site/icon.svg <<'EOF'
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="#1a73e8"/><text x="50" y="68" font-size="56" text-anchor="middle">🛵</text></svg>
-          EOF
-
-          cat > site/sw.js <<'EOF'
-          self.addEventListener('install', e => self.skipWaiting());
-          self.addEventListener('activate', e => self.clients.claim());
-          self.addEventListener('fetch', e => {});
-          EOF
-
-          cat > site/index.html <<'EOF'
-          <!DOCTYPE html>
-          <html lang="vi">
-          <head>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-          <meta name="theme-color" content="#1a73e8">
-          <link rel="manifest" href="manifest.json">
-          <title>Tuyến Đường Xe Máy</title>
-          <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-          <style>
-            *{box-sizing:border-box}
-            html,body{margin:0;height:100%;font-family:system-ui,Roboto,Arial,sans-serif}
-            #map{position:absolute;inset:0}
-            .top{position:absolute;top:env(safe-area-inset-top,0);left:0;right:0;z-index:1000;padding:10px}
-            .search{display:flex;background:#fff;border-radius:28px;box-shadow:0 2px 8px rgba(0,0,0,.35);overflow:hidden}
-            .search input{flex:1;border:0;padding:14px 16px;font-size:16px;outline:0;min-width:0}
-            .search button{border:0;background:#fff;font-size:20px;padding:0 14px}
-            #sug{background:#fff;border-radius:12px;margin-top:6px;box-shadow:0 2px 8px rgba(0,0,0,.3);display:none;max-height:40vh;overflow:auto}
-            #sug div{padding:12px 16px;border-bottom:1px solid #eee;font-size:14px}
-            #banner{display:none;background:#0b8043;color:#fff;border-radius:14px;margin-top:8px;padding:12px 16px;font-size:19px;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.35)}
-            #banner small{display:block;font-weight:400;font-size:13px;opacity:.9}
-            .sheet{position:absolute;left:0;right:0;bottom:0;z-index:1000;background:#fff;border-radius:18px 18px 0 0;box-shadow:0 -2px 10px rgba(0,0,0,.3);padding:12px 14px calc(12px + env(safe-area-inset-bottom,0));max-height:55vh;overflow:auto}
-            .opts{display:flex;gap:8px;flex-wrap:wrap;font-size:13px;margin-bottom:8px;align-items:center}
-            .opts label{display:flex;align-items:center;gap:4px}
-            .opts input[type=text]{flex:1;min-width:120px;padding:6px;border:1px solid #ccc;border-radius:8px}
-            .route{border:2px solid #ddd;border-radius:12px;padding:10px 12px;margin-bottom:8px}
-            .route.sel{border-color:#1a73e8;background:#e8f0fe}
-            .route b{font-size:18px}
-            .route span{color:#555;font-size:13px}
-            .tag{display:inline-block;background:#1a73e8;color:#fff;border-radius:6px;padding:1px 6px;font-size:11px;margin-left:6px}
-            .tag.g{background:#0b8043}
-            .btns{display:flex;gap:8px}
-            .btns button{flex:1;padding:13px;border:0;border-radius:24px;font-size:15px;font-weight:600;color:#fff;background:#1a73e8}
-            .btns button.alt{background:#fff;color:#1a73e8;border:2px solid #1a73e8}
-            .btns button.red{background:#d93025}
-            #speed{position:absolute;left:10px;bottom:46vh;z-index:900;background:#fff;border-radius:50%;width:62px;height:62px;display:none;align-items:center;justify-content:center;flex-direction:column;box-shadow:0 2px 6px rgba(0,0,0,.4);font-weight:700;font-size:20px;line-height:1}
-            #speed small{font-size:10px;font-weight:400}
-            #recenter{position:absolute;right:10px;bottom:46vh;z-index:900;background:#fff;border:0;border-radius:50%;width:48px;height:48px;font-size:22px;box-shadow:0 2px 6px rgba(0,0,0,.4)}
-            #msg{font-size:13px;color:#d93025;margin-bottom:6px}
-            .chip{background:#e8f0fe;border-radius:14px;padding:4px 10px;font-size:13px}.chip i{margin-left:6px;color:#888;font-style:normal}
-          #eta{display:none;font-size:15px;text-align:center;margin-bottom:8px}
-          .me{width:22px;height:22px;background:#1a73e8;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 6px rgba(26,115,232,.25)}
-          </style>
-          </head>
-          <body>
-          <div id="map"></div>
-
-          <div class="top">
-            <div class="search">
-              <input id="q" placeholder="Bạn muốn đi đâu? (nhập địa chỉ)" autocomplete="off">
-              <button id="go">🔍</button>
-            </div>
-            <div id="sug"></div>
-            <div id="banner"></div>
-          </div>
-
-          <div id="speed"><span id="spv">0</span><small>km/h</small></div>
-          <button id="recenter">🎯</button>
-
-          <div class="sheet" id="sheet">
-            <div class="opts">
-              <label><input type="checkbox" id="alley" checked> Ưu tiên đường nhỏ / hẻm</label>
-              <label><input type="checkbox" id="voice" checked> Giọng nói</label>
-              <button id="savef" style="border:1px solid #ccc;background:#fff;border-radius:14px;padding:4px 10px">⭐ Lưu điểm đến</button>
-              <input type="text" id="key" placeholder="TomTom API key (tuỳ chọn – để có dữ liệu kẹt xe thật)">
-            </div>
-            <div id="msg"></div>
-            <div id="fav" class="opts"></div>
-            <div id="eta"></div>
-            <div id="list"><span style="color:#666;font-size:14px">Nhập điểm đến hoặc chạm vào bản đồ để chọn điểm đến.</span></div>
-            <div class="btns" id="btns" style="display:none">
-              <button id="start">▶ Bắt đầu chạy</button>
-              <button id="gmaps" class="alt">Mở Google Maps</button>
-            </div>
-          </div>
-
-          <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-          <script>
-          if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
-
-          const $ = id => document.getElementById(id);
-          const map = L.map('map', {zoomControl:false}).setView([10.7769,106.7009], 13);
-          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
-
-          let me=null, meMarker=null, destMarker=null, dest=null;
-          let routes=[], layers=[], sel=0, navigating=false, follow=true;
-          let stepIdx=0, lastReroute=0, rerouting=false, wake=null, lastSpoken=-1;
-          const COLORS=['#1a73e8','#7b7b7b','#9c27b0'];
-
-          $('key').value = localStorage.getItem('tt_key') || '';
-          let flow=null;
-          function setFlow(){
-            if(flow){ map.removeLayer(flow); flow=null; }
-            const k=$('key').value.trim();
-            if(k) flow=L.tileLayer('https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key='+k,{opacity:.8,maxZoom:19}).addTo(map);
-          }
-          $('key').onchange = () => { localStorage.setItem('tt_key', $('key').value.trim()); setFlow(); };
-          setFlow();
-
-          function hav(a,b){
-            const R=6371000, r=Math.PI/180;
-            const dLa=(b[0]-a[0])*r, dLo=(b[1]-a[1])*r;
-            const x=Math.sin(dLa/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dLo/2)**2;
-            return 2*R*Math.asin(Math.sqrt(x));
-          }
-          function fmtT(s){ const m=Math.round(s/60); return m<60? m+' phút' : Math.floor(m/60)+' giờ '+(m%60)+' phút'; }
-          function fmtD(m){ return m>=1000 ? (m/1000).toFixed(1)+' km' : Math.round(m)+' m'; }
-          function say(t){
-            if(!$('voice').checked || !('speechSynthesis' in window)) return;
-            const u=new SpeechSynthesisUtterance(t); u.lang='vi-VN'; speechSynthesis.cancel(); speechSynthesis.speak(u);
-          }
-          function msg(t){ $('msg').textContent=t||''; }
-
-          // ---------- GPS thời gian thực ----------
-          function onPos(p){
-            const c=[p.coords.latitude,p.coords.longitude];
-            me=c;
-            if(!meMarker){
-              meMarker=L.marker(c,{icon:L.divIcon({className:'',html:'<div class="me"></div>',iconSize:[22,22]})}).addTo(map);
-              map.setView(c,16);
-            } else meMarker.setLatLng(c);
-            const sp=p.coords.speed;
-            if(navigating){
-              $('spv').textContent = sp!=null ? Math.round(sp*3.6) : 0;
-              if(follow) map.setView(c, Math.max(map.getZoom(),17), {animate:true});
-              trackNav(c);
-            }
-          }
-          const BG=(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform())?Capacitor.Plugins.BackgroundGeolocation:null;
-          let bgId=null;
-          if('geolocation' in navigator){
-            navigator.geolocation.watchPosition(onPos, e=>msg('Không lấy được GPS: '+e.message), {enableHighAccuracy:true, maximumAge:1000, timeout:15000});
-          } else msg('Thiết bị không hỗ trợ GPS.');
-          async function startBG(){
-            if(!BG||bgId!==null) return;
-            try{
-              bgId=await BG.addWatcher({backgroundMessage:'Đang dẫn đường',backgroundTitle:'Tuyến Đường Xe Máy',requestPermissions:true,stale:false,distanceFilter:5},(l,err)=>{
-                if(err){ if(err.code==='NOT_AUTHORIZED') msg('Hãy cấp quyền vị trí "Luôn cho phép" trong Cài đặt.'); return; }
-                if(l) onPos({coords:{latitude:l.latitude,longitude:l.longitude,speed:l.speed,heading:l.bearing}});
-              });
-            }catch(e){ msg('Không bật được GPS chạy nền.'); }
-          }
-          function stopBG(){ if(BG&&bgId!==null){ BG.removeWatcher({id:bgId}); bgId=null; } }
-          map.on('dragstart', ()=>{ follow=false; });
-          $('recenter').onclick=()=>{ follow=true; if(me) map.setView(me,17); };
-
-          // ---------- Tìm địa chỉ ----------
-          let tmr;
-          $('q').oninput=()=>{ clearTimeout(tmr); tmr=setTimeout(search,500); };
-          $('go').onclick=search;
-          async function search(){
-            const q=$('q').value.trim(); if(q.length<3){ $('sug').style.display='none'; return; }
-            try{
-              let url='https://nominatim.openstreetmap.org/search?format=json&limit=6&countrycodes=vn&q='+encodeURIComponent(q);
-              if(me) url+='&viewbox='+(me[1]-0.4)+','+(me[0]+0.4)+','+(me[1]+0.4)+','+(me[0]-0.4);
-              const r=await (await fetch(url)).json();
-              const s=$('sug'); s.innerHTML='';
-              r.forEach(x=>{
-                const d=document.createElement('div'); d.textContent=x.display_name;
-                d.onclick=()=>{ s.style.display='none'; $('q').value=x.display_name.split(',').slice(0,3).join(','); setDest([+x.lat,+x.lon]); };
-                s.appendChild(d);
-              });
-              s.style.display=r.length?'block':'none';
-              if(!r.length) msg('Không tìm thấy địa chỉ.');
-            }catch(e){ msg('Lỗi tìm địa chỉ.'); }
-          }
-          map.on('click', e=>{ if(!navigating) setDest([e.latlng.lat,e.latlng.lng]); });
-
-          function setDest(c){
-            dest=c;
-            if(destMarker) destMarker.setLatLng(c); else destMarker=L.marker(c).addTo(map);
-            findRoutes();
-          }
-          $('alley').onchange=()=>{ if(dest) findRoutes(); };
-          let favs=[]; try{ favs=JSON.parse(localStorage.getItem('favs')||'[]'); }catch(e){}
-          function renderFav(){
-            const f=$('fav'); f.innerHTML='';
-            favs.forEach((p,i)=>{
-              const b=document.createElement('span'); b.className='chip'; b.textContent='⭐ '+p.n;
-              b.onclick=()=>{ $('q').value=p.n; setDest(p.c); };
-              const x=document.createElement('i'); x.textContent='✕';
-              x.onclick=e=>{ e.stopPropagation(); favs.splice(i,1); localStorage.setItem('favs',JSON.stringify(favs)); renderFav(); };
-              b.appendChild(x); f.appendChild(b);
-            });
-          }
-          $('savef').onclick=()=>{
-            if(!dest){ msg('Hãy chọn điểm đến trước.'); return; }
-            const n=prompt('Tên địa điểm?', $('q').value.split(',')[0]||'Điểm đến'); if(!n) return;
-            favs.push({n:n,c:dest}); localStorage.setItem('favs',JSON.stringify(favs)); renderFav();
-          };
-          renderFav();
-
-          // ---------- Tìm tuyến ----------
-          function decode6(str){
-            let i=0,lat=0,lon=0,out=[];
-            while(i<str.length){
-              let b,s=0,r=0;
-              do{b=str.charCodeAt(i++)-63;r|=(b&31)<<s;s+=5}while(b>=32);
-              lat+=(r&1)?~(r>>1):(r>>1);
-              s=0;r=0;
-              do{b=str.charCodeAt(i++)-63;r|=(b&31)<<s;s+=5}while(b>=32);
-              lon+=(r&1)?~(r>>1):(r>>1);
-              out.push([lat/1e6,lon/1e6]);
-            }
-            return out;
-          }
-
-          async function valhalla(from){
-            const vs=$('alley').checked?[0.05,0.6]:[0.6];
-            const res=await Promise.allSettled(vs.map(u=>valhallaOne(from,u)));
-            const all=[].concat(...res.filter(x=>x.status==='fulfilled').map(x=>x.value));
-            if(!all.length) throw new Error('Không có tuyến');
-            const seen={};
-            return all.filter(r=>{ const k=Math.round(r.time/30)+'-'+Math.round(r.dist/80); if(seen[k]) return false; seen[k]=1; return true; })
-              .sort((a,b)=>a.time-b.time).slice(0,3);
-          }
-          async function valhallaOne(from,up){
-            const body={
-              locations:[{lat:from[0],lon:from[1]},{lat:dest[0],lon:dest[1]}],
-              costing:'motor_scooter',
-              costing_options:{motor_scooter:{use_primary:up, use_hills:0.5}},
-              alternates:2,
-              directions_options:{language:'vi-VN',units:'kilometers'}
-            };
-            const r=await fetch('https://valhalla1.openstreetmap.de/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-            const j=await r.json();
-            if(!j.trip) throw new Error(j.error||'Không có tuyến');
-            const trips=[j.trip].concat((j.alternates||[]).map(a=>a.trip));
-            return trips.map(t=>{
-              const leg=t.legs[0], pts=decode6(leg.shape);
-              return {
-                pts, time:t.summary.time, dist:t.summary.length*1000, delay:0, traffic:false,
-                steps:leg.maneuvers.map(m=>({text:m.instruction, pt:pts[m.begin_shape_index], len:m.length*1000}))
-              };
-            });
-          }
-
-          async function tomtom(from,key){
-            const u='https://api.tomtom.com/routing/1/calculateRoute/'+from[0]+','+from[1]+':'+dest[0]+','+dest[1]+
-              '/json?key='+key+'&travelMode=motorcycle&traffic=true&routeType=fastest&maxAlternatives=2&computeTravelTimeFor=all&instructionsType=text&language=vi-VN';
-            const r=await fetch(u); const j=await r.json();
-            if(!j.routes) throw new Error((j.error&&j.error.description)||'TomTom lỗi');
-            return j.routes.map(rt=>{
-              const pts=rt.legs[0].points.map(p=>[p.latitude,p.longitude]);
-              const ins=(rt.guidance&&rt.guidance.instructions)||[];
-              return {
-                pts, time:rt.summary.travelTimeInSeconds, dist:rt.summary.lengthInMeters,
-                delay:rt.summary.trafficDelayInSeconds||0, traffic:true,
-                steps:ins.map(i=>({text:i.message, pt:[i.point.latitude,i.point.longitude], len:0}))
-              };
-            });
-          }
-
-          async function findRoutes(){
-            if(!me){ msg('Đang chờ GPS... hãy bật định vị rồi thử lại.'); return; }
-            msg('Đang tìm tuyến...'); $('list').innerHTML='';
-            const key=$('key').value.trim();
-            try{
-              routes = key ? await tomtom(me,key) : await valhalla(me);
-            }catch(e){
-              if(key){ try{ routes=await valhalla(me); msg('TomTom lỗi ('+e.message+'), dùng bản đồ miễn phí (không có kẹt xe thật).'); }catch(e2){ msg('Lỗi: '+e2.message); return; } }
-              else { msg('Lỗi tìm tuyến: '+e.message); return; }
-            }
-            msg('');
-            if(!key) msg('Chế độ miễn phí: không có dữ liệu kẹt xe thời gian thực. Nhập TomTom key hoặc bấm "Mở Google Maps" để xem kẹt xe thật.');
-            else if(routes[0] && routes[0].traffic) msg('');
-            sel=0; drawRoutes();
-          }
-
-          function drawRoutes(){
-            layers.forEach(l=>map.removeLayer(l)); layers=[];
-            const fastest=Math.min(...routes.map(r=>r.time)), shortest=Math.min(...routes.map(r=>r.dist));
-            routes.forEach((r,i)=>{
-              if(i===sel) return;
-              const l=L.polyline(r.pts,{color:'#888',weight:6,opacity:.7}).addTo(map);
-              l.on('click',()=>{sel=i;drawRoutes();}); layers.push(l);
-            });
-            const main=L.polyline(routes[sel].pts,{color:COLORS[0],weight:8,opacity:.95}).addTo(map);
-            layers.push(main);
-            if(!navigating) map.fitBounds(main.getBounds(),{padding:[40,40],paddingBottomRight:[40,280]});
-
-            const list=$('list'); list.innerHTML='';
-            routes.forEach((r,i)=>{
-              const d=document.createElement('div'); d.className='route'+(i===sel?' sel':'');
-              let tags='';
-              if(r.time===fastest) tags+='<span class="tag">Nhanh nhất</span>';
-              if(r.dist===shortest) tags+='<span class="tag g">Ngắn nhất</span>';
-              d.innerHTML='<b>'+fmtT(r.time)+'</b> <span>('+fmtD(r.dist)+')</span>'+tags+
-                (r.traffic?'<br><span>'+(r.delay>60?'Kẹt xe: +'+fmtT(r.delay):'Thông thoáng')+'</span>':'');
-              d.onclick=()=>{sel=i;drawRoutes();};
-              list.appendChild(d);
-            });
-            $('btns').style.display='flex';
-          }
-
-          // ---------- Google Maps ----------
-          $('gmaps').onclick=()=>{
-            if(!dest) return;
-            let u='https://www.google.com/maps/dir/?api=1&destination='+dest[0]+','+dest[1]+'&travelmode=two-wheeler&dir_action=navigate';
-            if(me) u+='&origin='+me[0]+','+me[1];
-            window.open(u,'_blank');
-          };
-
-          // ---------- Dẫn đường ----------
-          $('start').onclick=async()=>{
-            if(navigating){ stopNav(); return; }
-            navigating=true; follow=true; stepIdx=0; lastSpoken=-1;
-            $('start').textContent='■ Kết thúc'; $('start').classList.add('red');
-            $('sheet').style.maxHeight='22vh'; $('list').style.display='none'; $('speed').style.display='flex';
-            $('banner').style.display='block';
-            $('sug').style.display='none';
-            try{ if('wakeLock' in navigator) wake=await navigator.wakeLock.request('screen'); }catch(e){}
-            say('Bắt đầu dẫn đường'); startBG(); $('eta').style.display='block';
-            if(me) map.setView(me,17);
-            showStep();
-          };
-          function stopNav(){
-            navigating=false; stopBG(); $('eta').style.display='none';
-            $('start').textContent='▶ Bắt đầu chạy'; $('start').classList.remove('red');
-            $('sheet').style.maxHeight='55vh'; $('list').style.display='block'; $('speed').style.display='none';
-            $('banner').style.display='none';
-            if(wake){ wake.release(); wake=null; }
-            if('speechSynthesis' in window) speechSynthesis.cancel();
-            drawRoutes();
-          }
-          function showStep(){
-            const st=routes[sel].steps; if(!st.length) return;
-            const s=st[Math.min(stepIdx,st.length-1)];
-            let d=me&&s.pt?hav(me,s.pt):0;
-            $('banner').innerHTML=(s.text||'Đi thẳng')+'<small>Còn '+fmtD(d)+'</small>';
-          }
-          function trackNav(c){
-            const r=routes[sel], st=r.steps;
-            // chuyển bước kế tiếp
-            while(stepIdx<st.length-1 && st[stepIdx].pt && hav(c,st[stepIdx].pt)<25) stepIdx++;
-            showStep();
-            const s=st[Math.min(stepIdx,st.length-1)];
-            if(s && s.pt){
-              const d=hav(c,s.pt);
-              if(d<150 && lastSpoken!==stepIdx){ lastSpoken=stepIdx; say('Phía trước '+Math.round(d/10)*10+' mét, '+s.text); }
-            }
-            // đến nơi
-            if(hav(c,dest)<30){ say('Bạn đã đến nơi'); stopNav(); return; }
-            // lệch tuyến -> tính lại
-            let min=1e9, mi=0; for(let i=0;i<r.pts.length;i+=2){ const d=hav(c,r.pts[i]); if(d<min){ min=d; mi=i; } }
-          if(!r.cum){ r.cum=[0]; for(let i=1;i<r.pts.length;i++) r.cum[i]=r.cum[i-1]+hav(r.pts[i-1],r.pts[i]); }
-          const tot=r.cum[r.cum.length-1]||1, rem=Math.max(0,tot-r.cum[mi]), left=r.time*rem/tot;
-          $('eta').innerHTML='<b>'+new Date(Date.now()+left*1000).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})+'</b> đến nơi · còn '+fmtD(rem)+' · '+fmtT(left);
-            if(min>80 && !rerouting && Date.now()-lastReroute>15000){
-              rerouting=true; lastReroute=Date.now(); say('Đang tính lại đường');
-              findRoutesQuiet().finally(()=>{rerouting=false;});
-            }
-          }
-          async function findRoutesQuiet(){
-            const key=$('key').value.trim();
-            try{
-              routes = key ? await tomtom(me,key) : await valhalla(me);
-              sel=0; stepIdx=0; lastSpoken=-1;
-              layers.forEach(l=>map.removeLayer(l)); layers=[];
-              layers.push(L.polyline(routes[0].pts,{color:COLORS[0],weight:8}).addTo(map));
-            }catch(e){}
-          }
-          </script>
-          </body>
-          </html>
-          EOF
-
-      - name: Upload site
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-
-      - name: Setup Node
-        continue-on-error: true
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Setup Java
-        continue-on-error: true
+      - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - name: Build APK Android (Capacitor + GPS chạy nền)
-        id: apk
-        continue-on-error: true
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      # ------------------------------------------------------------
+      # Sinh toàn bộ mã nguồn app Android từ file workflow này
+      # ------------------------------------------------------------
+      - name: Generate project files
         run: |
-          set -ex
-          npm init -y
-          npm i --legacy-peer-deps --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/background-geolocation@1
-          npx cap init "XeOm Route" com.xeom.route --web-dir site
-          npx cap add android
-          M=android/app/src/main/AndroidManifest.xml
-          P='<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/><uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>'
-          sed -i "s#</manifest>#$P</manifest>#" $M
-          npx cap sync android
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          mkdir -p app/src/main/java/com/example/spamblocker
 
-      - name: Publish APK (GitHub Releases)
-        if: steps.apk.outcome == 'success'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk XeOmRoute.apk
-          gh release delete apk-latest --cleanup-tag -y || true
-          gh release create apk-latest XeOmRoute.apk --title "XeOm Route APK" --notes "Tải XeOmRoute.apk về điện thoại Android để cài."
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "SpamBlocker"
+          include ':app'
+          EOF
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=true
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.example.spamblocker'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.example.spamblocker"
+                  minSdk 29
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <application
+                  android:label="Chặn Spam"
+                  android:theme="@android:style/Theme.DeviceDefault.Light">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".SpamScreeningService"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_SCREENING_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.telecom.CallScreeningService" />
+                      </intent-filter>
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/example/spamblocker/SpamScreeningService.java <<'EOF'
+          package com.example.spamblocker;
+
+          import android.net.Uri;
+          import android.telecom.Call;
+          import android.telecom.CallScreeningService;
+
+          public class SpamScreeningService extends CallScreeningService {
+              @Override
+              public void onScreenCall(Call.Details details) {
+                  CallResponse.Builder builder = new CallResponse.Builder();
+
+                  if (details.getCallDirection() == Call.Details.DIRECTION_INCOMING) {
+                      Uri handle = details.getHandle();
+                      String number = handle == null ? "" : handle.getSchemeSpecificPart();
+                      if (MainActivity.shouldBlock(this, number)) {
+                          builder.setDisallowCall(true)
+                                  .setRejectCall(true)
+                                  .setSkipNotification(true);
+                      }
+                  }
+                  respondToCall(details, builder.build());
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/example/spamblocker/MainActivity.java <<'EOF'
+          package com.example.spamblocker;
+
+          import android.app.Activity;
+          import android.app.role.RoleManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.text.InputType;
+          import android.view.View;
+          import android.widget.ArrayAdapter;
+          import android.widget.Button;
+          import android.widget.CheckBox;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.ListView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.util.ArrayList;
+          import java.util.Collections;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Set;
+
+          public class MainActivity extends Activity {
+              static final String PREFS = "spam_prefs";
+              static final String KEY_PREFIXES = "prefixes";
+              static final String KEY_HIDDEN = "block_hidden";
+              static final String KEY_INIT = "initialized";
+              static final int REQ_ROLE = 1001;
+
+              private TextView statusView;
+              private Button roleButton;
+              private ArrayAdapter<String> adapter;
+              private final List<String> items = new ArrayList<>();
+
+              // ---------- Logic chặn cuộc gọi ----------
+
+              static Set<String> getPrefixes(Context c) {
+                  SharedPreferences sp = c.getSharedPreferences(PREFS, MODE_PRIVATE);
+                  if (!sp.getBoolean(KEY_INIT, false)) {
+                      Set<String> def = new HashSet<>();
+                      def.add("028"); // mặc định chặn đầu số 028
+                      sp.edit().putStringSet(KEY_PREFIXES, def).putBoolean(KEY_INIT, true).apply();
+                  }
+                  return new HashSet<>(sp.getStringSet(KEY_PREFIXES, new HashSet<String>()));
+              }
+
+              static void savePrefixes(Context c, Set<String> set) {
+                  c.getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                          .putStringSet(KEY_PREFIXES, new HashSet<>(set)).apply();
+              }
+
+              static String normalize(String raw) {
+                  if (raw == null) return "";
+                  String s = raw.replaceAll("[^0-9+]", "");
+                  if (s.startsWith("+84")) s = "0" + s.substring(3);
+                  else if (s.startsWith("0084")) s = "0" + s.substring(4);
+                  return s.replace("+", "");
+              }
+
+              static boolean shouldBlock(Context c, String rawNumber) {
+                  SharedPreferences sp = c.getSharedPreferences(PREFS, MODE_PRIVATE);
+                  String number = normalize(rawNumber);
+                  if (number.isEmpty()) {
+                      return sp.getBoolean(KEY_HIDDEN, false);
+                  }
+                  for (String p : getPrefixes(c)) {
+                      String prefix = normalize(p);
+                      if (!prefix.isEmpty() && number.startsWith(prefix)) return true;
+                  }
+                  return false;
+              }
+
+              // ---------- Giao diện ----------
+
+              private int dp(int v) {
+                  return (int) (v * getResources().getDisplayMetrics().density);
+              }
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(dp(16), dp(24), dp(16), dp(16));
+
+                  TextView title = new TextView(this);
+                  title.setText("Chặn cuộc gọi spam");
+                  title.setTextSize(24);
+                  title.setTextColor(Color.BLACK);
+                  root.addView(title);
+
+                  statusView = new TextView(this);
+                  statusView.setPadding(0, dp(8), 0, dp(8));
+                  root.addView(statusView);
+
+                  roleButton = new Button(this);
+                  roleButton.setText("Bật chặn cuộc gọi");
+                  roleButton.setOnClickListener(v -> requestRole());
+                  root.addView(roleButton);
+
+                  final CheckBox hidden = new CheckBox(this);
+                  hidden.setText("Chặn cả số ẩn / không hiển thị số");
+                  hidden.setChecked(getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_HIDDEN, false));
+                  hidden.setOnCheckedChangeListener((b, checked) ->
+                          getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_HIDDEN, checked).apply());
+                  root.addView(hidden);
+
+                  TextView hint = new TextView(this);
+                  hint.setText("Thêm đầu số cần chặn (ví dụ 028, 024, 1900, +8428):");
+                  hint.setPadding(0, dp(12), 0, 0);
+                  root.addView(hint);
+
+                  LinearLayout row = new LinearLayout(this);
+                  row.setOrientation(LinearLayout.HORIZONTAL);
+                  final EditText input = new EditText(this);
+                  input.setHint("Đầu số");
+                  input.setInputType(InputType.TYPE_CLASS_PHONE);
+                  row.addView(input, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                  Button add = new Button(this);
+                  add.setText("Thêm");
+                  row.addView(add);
+                  root.addView(row);
+
+                  TextView listTitle = new TextView(this);
+                  listTitle.setText("Danh sách đang chặn (chạm vào để xoá):");
+                  listTitle.setPadding(0, dp(12), 0, dp(4));
+                  root.addView(listTitle);
+
+                  ListView list = new ListView(this);
+                  adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, items);
+                  list.setAdapter(adapter);
+                  root.addView(list, new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+                  add.setOnClickListener(v -> {
+                      String p = normalize(input.getText().toString().trim());
+                      if (p.isEmpty()) {
+                          Toast.makeText(this, "Nhập đầu số hợp lệ", Toast.LENGTH_SHORT).show();
+                          return;
+                      }
+                      Set<String> set = getPrefixes(this);
+                      set.add(p);
+                      savePrefixes(this, set);
+                      input.setText("");
+                      refreshList();
+                  });
+
+                  list.setOnItemClickListener((parent, view, pos, id) -> {
+                      Set<String> set = getPrefixes(this);
+                      set.remove(items.get(pos));
+                      savePrefixes(this, set);
+                      refreshList();
+                  });
+
+                  setContentView(root);
+                  refreshList();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  updateStatus();
+              }
+
+              private void refreshList() {
+                  items.clear();
+                  List<String> sorted = new ArrayList<>(getPrefixes(this));
+                  Collections.sort(sorted);
+                  items.addAll(sorted);
+                  adapter.notifyDataSetChanged();
+              }
+
+              private boolean hasRole() {
+                  RoleManager rm = getSystemService(RoleManager.class);
+                  return rm != null && rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING);
+              }
+
+              private void updateStatus() {
+                  boolean on = hasRole();
+                  statusView.setText(on ? "Trạng thái: ĐANG BẬT" : "Trạng thái: CHƯA BẬT");
+                  statusView.setTextColor(on ? Color.rgb(0, 128, 0) : Color.RED);
+                  roleButton.setVisibility(on ? View.GONE : View.VISIBLE);
+              }
+
+              private void requestRole() {
+                  RoleManager rm = getSystemService(RoleManager.class);
+                  if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
+                      Intent i = rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING);
+                      startActivityForResult(i, REQ_ROLE);
+                  } else {
+                      Toast.makeText(this, "Thiết bị không hỗ trợ", Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  updateStatus();
+              }
+          }
+          EOF
+
+      # ------------------------------------------------------------
+      # Build APK
+      # ------------------------------------------------------------
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpamBlocker-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
